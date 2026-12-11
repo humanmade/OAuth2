@@ -750,9 +750,10 @@ function is_transient_error( WP_Error $error ) {
  *
  * @param string      $url    Client ID URL.
  * @param Client|null $stored Shadow client already stored for the URL, if any.
+ * @param string|null $approval_nonce Submitted site approval nonce, if any.
  * @return Client|WP_Error
  */
-function discover_client( $url, $stored = null ) {
+function discover_client( $url, $stored = null, $approval_nonce = null ) {
 	if ( $stored && ! $stored->is_cimd_failed() && $stored->get_cimd_expires() > time() ) {
 		return $stored;
 	}
@@ -763,8 +764,6 @@ function discover_client( $url, $stored = null ) {
 	}
 
 	if ( ! $stored ) {
-		$post_type = get_post_type_object( Client::POST_TYPE );
-
 		/**
 		 * Allow a user who cannot approve apps to initiate first-time CIMD discovery.
 		 *
@@ -773,7 +772,7 @@ function discover_client( $url, $stored = null ) {
 		 * @param bool   $allow Whether to allow first-time discovery. Default false.
 		 * @param string $url   Client ID URL.
 		 */
-		if ( ! ( $post_type && current_user_can( $post_type->cap->publish_posts ) ) &&
+		if ( ! can_approve_clients() &&
 			true !== apply_filters( 'oauth2.cimd.allow_user_discovery', false, $url ) ) {
 			return make_error( 'approval_required', __( 'Ask the site administrator to connect and approve this application first.', 'oauth2' ), 403 );
 		}
@@ -821,8 +820,9 @@ function discover_client( $url, $stored = null ) {
 		/**
 		 * Filters whether a client ID metadata document is approved automatically.
 		 *
-		 * When true, a new client is published. When false, a new client is saved as a
-		 * draft, and a published client whose security metadata changes goes back to draft.
+		 * When true, a new client is published without asking an administrator. When false,
+		 * a new client requires site approval before it is saved, and an existing client
+		 * whose security metadata changes goes back to draft.
 		 * Only a return value of true publishes. Any other value counts as false.
 		 *
 		 * @param bool   $auto_approve Whether to approve automatically. Default false.
@@ -831,10 +831,44 @@ function discover_client( $url, $stored = null ) {
 		 */
 		$auto_approve = apply_filters( 'oauth2.cimd.auto_approve', false, $result, $url );
 
+		if ( ! $stored && true !== $auto_approve ) {
+			if ( ! can_approve_clients() ) {
+				return make_error( 'approval_required', __( 'Ask the site administrator to connect and approve this application first.', 'oauth2' ), 403 );
+			}
+
+			// Bind approval to the exact validated document. A changed document needs a fresh review.
+			$action = 'oauth2_cimd_site_approval:' . hash( 'sha256', wp_json_encode( [ $url, $result ] ) );
+			if ( ! $approval_nonce || ! wp_verify_nonce( $approval_nonce, $action ) ) {
+				$error = make_error( 'site_approval_required', __( 'Review this application before approving it for the site.', 'oauth2' ), 403 );
+				$error->add_data(
+					array_merge(
+						$error->get_error_data(),
+						[
+							'metadata'     => $result,
+							'nonce_action' => $action,
+						]
+					)
+				);
+				return $error;
+			}
+
+			return Client::save_cimd( $url, $result, $fetched['expires'], 'publish' );
+		}
+
 		return Client::save_cimd( $url, $result, $fetched['expires'], true === $auto_approve ? 'publish' : 'draft' );
 	} finally {
 		release_lock( $url, $lock );
 	}
+}
+
+/**
+ * Check whether the current user can approve site applications.
+ *
+ * @return bool
+ */
+function can_approve_clients() {
+	$post_type = get_post_type_object( Client::POST_TYPE );
+	return $post_type && current_user_can( $post_type->cap->publish_posts );
 }
 
 /**

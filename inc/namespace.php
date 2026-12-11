@@ -162,7 +162,8 @@ function get_token_url() {
  *     Optional arguments.
  *
  *     @type bool $include_unapproved Whether to also return draft and pending clients. Default false.
- *     @type bool $discover           Whether to fetch or refresh the metadata document of a CIMD client ID. Default false.
+ *     @type bool        $discover            Whether to fetch or refresh CIMD metadata. Default false.
+ *     @type string|null $site_approval_nonce Site approval submission nonce. Default null.
  * }
  *
  * @return ClientInterface|WP_Error|null Client instance, null if not found, or an error if discovery failed.
@@ -174,8 +175,9 @@ function get_client( $id, array $args = [] ) {
 
 	$args = array_merge(
 		[
-			'include_unapproved' => false,
-			'discover'           => false,
+			'include_unapproved'  => false,
+			'discover'            => false,
+			'site_approval_nonce' => null,
 		],
 		$args
 	);
@@ -197,7 +199,7 @@ function get_client( $id, array $args = [] ) {
 		return $stored;
 	}
 
-	$client = CIMD\discover_client( $id, $stored );
+	$client = CIMD\discover_client( $id, $stored, $args['site_approval_nonce'] );
 	if ( $client instanceof Client && ! $args['include_unapproved'] && ! $client->is_approved() ) {
 		return null;
 	}
