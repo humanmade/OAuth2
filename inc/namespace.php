@@ -32,6 +32,7 @@ function bootstrap() {
 	// Admin-related.
 	add_action( 'init', __NAMESPACE__ . '\\rest_oauth2_load_authorize_page' );
 	add_action( 'admin_menu', __NAMESPACE__ . '\\Admin\\register' );
+	add_action( 'admin_init', __NAMESPACE__ . '\\Admin\\register_cimd_settings' );
 	Admin\Profile\bootstrap();
 
 	// WP-CLI.

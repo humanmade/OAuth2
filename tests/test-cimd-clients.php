@@ -979,6 +979,50 @@ class Test_CIMD_Resolver extends CIMD_Clients_Test_Case {
 		$this->assertNull( get_client( static::URL ) );
 	}
 
+	public function test_site_setting_auto_approves_a_new_app_started_by_an_administrator() {
+		remove_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
+		update_option( 'oauth2_cimd_auto_approve', true );
+		$user_id = $this->factory->user->create( [ 'role' => 'administrator' ] );
+		if ( is_multisite() ) {
+			grant_super_admin( $user_id );
+		}
+		wp_set_current_user( $user_id );
+		$this->serve();
+
+		$client = $this->discover();
+
+		$this->assertInstanceOf( Client::class, $client );
+		$this->assertTrue( $client->is_approved() );
+	}
+
+	public function test_site_auto_approval_does_not_let_subscribers_start_discovery() {
+		remove_filter( 'oauth2.cimd.allow_user_discovery', '__return_true', 5 );
+		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
+		update_option( 'oauth2_cimd_auto_approve', true );
+		wp_set_current_user( $this->factory->user->create( [ 'role' => 'subscriber' ] ) );
+		$this->serve();
+
+		$this->assertCimdError( 'oauth2.cimd.approval_required', 403, $this->discover() );
+		$this->assertSame( 0, $this->request_count );
+		$this->assertSame( 0, $this->count_client_posts() );
+	}
+
+	public function test_the_site_cimd_setting_hides_existing_metadata_apps_when_disabled() {
+		$this->store();
+		$user_id = $this->factory->user->create( [ 'role' => 'administrator' ] );
+		if ( is_multisite() ) {
+			grant_super_admin( $user_id );
+		}
+		wp_set_current_user( $user_id );
+		\WP\OAuth2\Admin\register_cimd_settings();
+		$this->assertTrue( update_option( 'oauth2_cimd_enabled', false ) );
+
+		$this->assertNull( get_client( static::URL ) );
+		$this->assertNull( $this->discover() );
+		$this->assertSame( 0, $this->request_count );
+	}
+
 	public function test_user_discovery_does_not_implicitly_approve_a_client() {
 		remove_filter( 'oauth2.cimd.auto_approve', '__return_true', 5 );
 		wp_set_current_user( $this->factory->user->create( [ 'role' => 'subscriber' ] ) );
