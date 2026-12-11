@@ -746,6 +746,15 @@ function is_transient_error( WP_Error $error ) {
 }
 
 /**
+ * Get the error returned when discovery is attempted for a blocked app.
+ *
+ * @return WP_Error
+ */
+function get_blocked_error() {
+	return make_error( 'blocked', __( 'This application is blocked on this site.', 'oauth2' ), 403 );
+}
+
+/**
  * Fetch, validate and store the client for a client ID metadata document.
  *
  * @param string      $url    Client ID URL.
@@ -753,6 +762,10 @@ function is_transient_error( WP_Error $error ) {
  * @return Client|WP_Error
  */
 function discover_client( $url, $stored = null ) {
+	if ( $stored && $stored->is_blocked() ) {
+		return get_blocked_error();
+	}
+
 	if ( $stored && ! $stored->is_cimd_failed() && $stored->get_cimd_expires() > time() ) {
 		return $stored;
 	}
@@ -796,6 +809,9 @@ function discover_client( $url, $stored = null ) {
 		}
 
 		$stored = Client::get_by_id( $url, true );
+		if ( $stored && $stored->is_blocked() ) {
+			return get_blocked_error();
+		}
 		if ( $stored && ! $stored->is_cimd_failed() && $stored->get_cimd_expires() > time() ) {
 			return $stored;
 		}

@@ -18,6 +18,7 @@ use WP_User;
 class Client implements ClientInterface {
 	const POST_TYPE                      = 'oauth2_client';
 	const UNAPPROVED_STATUSES            = [ 'draft', 'pending' ];
+	const BLOCKED_STATUS                 = 'oauth2_blocked';
 	const CLIENT_SECRET_KEY              = '_oauth2_client_secret';
 	const TYPE_KEY                       = '_oauth2_client_type';
 	const REDIRECT_URI_KEY               = '_oauth2_redirect_uri';
@@ -195,6 +196,73 @@ class Client implements ClientInterface {
 	 */
 	public function is_approved() {
 		return 'publish' === $this->post->post_status;
+	}
+
+	/**
+	 * Check whether a site administrator blocked this application.
+	 *
+	 * @return bool
+	 */
+	public function is_blocked() {
+		return static::BLOCKED_STATUS === $this->post->post_status;
+	}
+
+	/**
+	 * Block a metadata client or unblock it without restoring existing connections.
+	 *
+	 * @param bool $blocked Whether to block the client.
+	 * @return true|WP_Error
+	 */
+	public function set_cimd_blocked( $blocked ) {
+		if ( ! $this->is_cimd() ) {
+			return new WP_Error( 'oauth2.cimd.invalid_client', __( 'Only metadata applications can be blocked.', 'oauth2' ), [ 'status' => 400 ] );
+		}
+
+		$url  = $this->get_id();
+		$lock = CIMD\acquire_lock( $url );
+		if ( false === $lock ) {
+			return CIMD\make_error( 'busy', __( 'The application is being updated. Try again shortly.', 'oauth2' ), 503, true );
+		}
+
+		try {
+			$post_id = $this->get_post_id();
+			clean_post_cache( $post_id );
+			$this->post = get_post( $post_id );
+			if ( ! $this->post || 'trash' === $this->post->post_status ) {
+				return new WP_Error( 'oauth2.cimd.invalid_client', __( 'This application no longer exists.', 'oauth2' ), [ 'status' => 400 ] );
+			}
+
+			if ( $blocked === $this->is_blocked() ) {
+				return true;
+			}
+
+			if ( ! $blocked ) {
+				// Do this while the app is still blocked, so a failed write cannot restore old connections.
+				$state               = $this->get_cimd_state( true );
+				$state['generation'] = wp_generate_password( 32, false );
+				$state['expires']    = 0;
+				if ( ! static::set_cimd_meta( $post_id, static::CIMD_STATE_KEY, $state ) ) {
+					return CIMD\make_error( 'save_failed', __( 'The application could not be unblocked.', 'oauth2' ), 500 );
+				}
+			}
+
+			$status     = $blocked ? static::BLOCKED_STATUS : 'draft';
+			$result     = wp_update_post(
+				[
+					'ID'          => $post_id,
+					'post_status' => $status,
+				],
+				true
+			);
+			$this->post = get_post( $post_id );
+			if ( is_wp_error( $result ) || ! $this->post || $status !== $this->post->post_status ) {
+				return CIMD\make_error( 'save_failed', __( 'The application status could not be saved.', 'oauth2' ), 500 );
+			}
+
+			return true;
+		} finally {
+			CIMD\release_lock( $url, $lock );
+		}
 	}
 
 	/**
@@ -573,14 +641,14 @@ class Client implements ClientInterface {
 	 * found by hashed slug and has to store the same URL.
 	 *
 	 * @param string $id                 Client ID.
-	 * @param bool   $include_unapproved Whether to also match draft and pending clients. Trashed clients never match.
+	 * @param bool   $include_unapproved Whether to also match draft, pending and blocked clients. Trashed clients never match.
 	 *
 	 * @return static|null Client if ID is found, null otherwise.
 	 */
 	public static function get_by_id( $id, $include_unapproved = false ) {
 		$statuses = [ 'publish' ];
 		if ( $include_unapproved ) {
-			$statuses = array_merge( $statuses, static::UNAPPROVED_STATUSES );
+			$statuses = array_merge( $statuses, static::UNAPPROVED_STATUSES, [ static::BLOCKED_STATUS ] );
 		}
 
 		$is_cimd_id = CIMD\is_cimd_client_id( $id );
@@ -776,7 +844,7 @@ class Client implements ClientInterface {
 		$posts = get_posts(
 			[
 				'post_type'        => static::POST_TYPE,
-				'post_status'      => [ 'publish', 'draft', 'pending', 'private', 'future' ],
+				'post_status'      => [ 'publish', 'draft', 'pending', 'private', 'future', static::BLOCKED_STATUS ],
 				'name'             => $slug,
 				'posts_per_page'   => 1,
 				'suppress_filters' => true,
@@ -838,6 +906,9 @@ class Client implements ClientInterface {
 		$post_id = $posts[0]->ID;
 		clean_post_cache( $post_id );
 		$post = get_post( $post_id );
+		if ( static::BLOCKED_STATUS === $post->post_status ) {
+			return CIMD\get_blocked_error();
+		}
 		if ( static::KIND_CIMD !== get_post_meta( $post_id, static::KIND_KEY, true ) || get_post_meta( $post_id, static::CIMD_CLIENT_ID_KEY, true ) !== $url ) {
 			return new WP_Error( 'oauth2.client.cimd.conflict', __( 'A different client already uses the slug of this client ID.', 'oauth2' ), [ 'status' => 500 ] );
 		}
@@ -890,7 +961,7 @@ class Client implements ClientInterface {
 	 * @return bool
 	 */
 	public function delete() {
-		return (bool) wp_delete_post( $this->get_post_id(), true );
+		return ! $this->is_blocked() && (bool) wp_delete_post( $this->get_post_id(), true );
 	}
 
 	/**
@@ -899,6 +970,35 @@ class Client implements ClientInterface {
 	 * @return bool|WP_Error True if client was updated, error otherwise.
 	 */
 	public function approve() {
+		if ( ! $this->is_cimd() ) {
+			return $this->publish();
+		}
+
+		$url  = $this->get_id();
+		$lock = CIMD\acquire_lock( $url );
+		if ( false === $lock ) {
+			return CIMD\make_error( 'busy', __( 'The application is being updated. Try again shortly.', 'oauth2' ), 503, true );
+		}
+
+		try {
+			$post_id = $this->get_post_id();
+			clean_post_cache( $post_id );
+			$this->post = get_post( $post_id );
+			if ( ! $this->post || $this->is_blocked() || 'trash' === $this->post->post_status ) {
+				return new WP_Error( 'oauth2.cimd.approval_required', __( 'This application cannot be approved.', 'oauth2' ), [ 'status' => 403 ] );
+			}
+			return $this->publish();
+		} finally {
+			CIMD\release_lock( $url, $lock );
+		}
+	}
+
+	/**
+	 * Publish the client.
+	 *
+	 * @return true|WP_Error
+	 */
+	protected function publish() {
 		$data   = [
 			'ID'          => $this->get_post_id(),
 			'post_status' => 'publish',
@@ -917,6 +1017,15 @@ class Client implements ClientInterface {
 	 * Register the underlying post type.
 	 */
 	public static function register_type() {
+		register_post_status(
+			static::BLOCKED_STATUS,
+			[
+				'label'               => __( 'Blocked', 'oauth2' ),
+				'protected'           => true,
+				'exclude_from_search' => false,
+			]
+		);
+
 		register_post_type(
 			static::POST_TYPE,
 			[
