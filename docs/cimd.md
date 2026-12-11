@@ -8,7 +8,7 @@ CIMD is on by default. The authorization server metadata at `/.well-known/oauth-
 
 ## How it works
 
-By default, a user who can approve OAuth applications starts the first authorization for a new HTTPS client ID. This is an administrator on a single site and normally a super admin on multisite. The plugin fetches and checks the document, then stores a draft client. An administrator approves it under Users → Applications. After site approval, each user still consents to their own connection. Existing approved clients can refresh their metadata during authorization.
+By default, a user who can approve OAuth applications starts the first authorization for a new HTTPS client ID. This is an administrator on a single site and normally a super admin on multisite. The plugin fetches and checks the document, then shows the administrator a site approval screen. The application is not saved unless the administrator approves it. After site approval, each user still sees a separate consent screen for their own connection. Existing approved clients can refresh their metadata during authorization.
 
 The plugin never fetches a document for a logged-out visitor. The visitor is sent to the login page first, and the document is fetched after login.
 
@@ -65,7 +65,7 @@ add_filter(
 
 ### oauth2.cimd.auto_approve
 
-Decides whether a new client is approved at once. The default is `false`: a new client is saved as a draft and an administrator has to approve it. Returning `true` publishes a new client. A published client goes back to draft only when this filter returns `false` and a refresh changes a security-relevant field: the redirect URIs, grant types, response types or authentication method. Only the value `true` publishes. Any other value, such as a string or `null`, counts as `false`.
+Decides whether a new client is approved at once. The default is `false`: a new client is not saved until an administrator approves it on the site approval screen. Returning `true` publishes a new client without that screen. A published client goes back to draft only when this filter returns `false` and a refresh changes a security-relevant field: the redirect URIs, grant types, response types or authentication method. Only the value `true` publishes. Any other value, such as a string or `null`, counts as `false`.
 
 An existing client keeps its status otherwise. A refresh never approves a draft. The filter gets the normalised metadata and the client ID URL.
 

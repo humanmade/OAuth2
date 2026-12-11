@@ -57,14 +57,23 @@ abstract class Base implements Type {
 		// State is opaque to the server and must be returned to the client unchanged.
 		$state = isset( $_GET['state'] ) && is_string( $_GET['state'] ) ? wp_unslash( $_GET['state'] ) : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 
+		$approval_nonce = isset( $_POST['_oauth2_site_nonce'] ) && is_string( $_POST['_oauth2_site_nonce'] )
+			? sanitize_text_field( wp_unslash( $_POST['_oauth2_site_nonce'] ) )
+			: null;
+
 		$client = OAuth2\get_client(
 			$client_id,
 			[
-				'include_unapproved' => true,
-				'discover'           => is_user_logged_in(),
+				'include_unapproved'  => true,
+				'discover'            => is_user_logged_in(),
+				'site_approval_nonce' => $approval_nonce,
 			]
 		);
 		if ( is_wp_error( $client ) ) {
+			if ( 'oauth2.cimd.site_approval_required' === $client->get_error_code() ) {
+				return $this->render_site_approval( $client_id, $client->get_error_data() );
+			}
+
 			return $client;
 		}
 
@@ -125,7 +134,7 @@ abstract class Base implements Type {
 			$this->redirect_to_login();
 		}
 
-		if ( empty( $_POST['_wpnonce'] ) ) {
+		if ( null !== $approval_nonce || empty( $_POST['_wpnonce'] ) ) {
 			return $this->render_form( $client, null, $redirect_uri );
 		}
 
@@ -238,6 +247,16 @@ abstract class Base implements Type {
 		}
 
 		return $redirect_uri;
+	}
+
+	/**
+	 * Render the separate site approval screen for a newly discovered CIMD client.
+	 *
+	 * @param string $client_id Metadata document URL.
+	 * @param array  $approval Validated metadata and nonce action.
+	 */
+	protected function render_site_approval( $client_id, array $approval ) {
+		include dirname( dirname( __DIR__ ) ) . '/theme/oauth2-site-approval.php';
 	}
 
 	/**
