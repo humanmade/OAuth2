@@ -4,7 +4,7 @@
 
 A Client ID Metadata Document (CIMD) lets an app use an HTTPS URL as its client ID. The URL points to a JSON document that describes the app: its name, its redirect URIs and how it authenticates. The app does not need to be registered on your site first.
 
-CIMD is on by default. The authorization server metadata at `/.well-known/oauth-authorization-server` advertises it with `client_id_metadata_document_supported`.
+CIMD is on by default. Under **Settings → OAuth Applications**, administrators can turn CIMD off or opt in to auto-approving new metadata applications they connect. Auto-approval is off by default, and does not change user consent or who can start discovery. The filters below can override these settings. The authorization server metadata at `/.well-known/oauth-authorization-server` advertises it with `client_id_metadata_document_supported`.
 
 ## How it works
 

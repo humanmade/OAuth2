@@ -7,11 +7,13 @@
 
 namespace WP\OAuth2\Admin;
 
+use WP\OAuth2\CIMD;
 use WP\OAuth2\Client;
 use WP_Error;
 use WP_Post;
 
-const BASE_SLUG = 'rest-oauth2-apps';
+const BASE_SLUG          = 'rest-oauth2-apps';
+const CIMD_SETTINGS_SLUG = 'oauth2-cimd-settings';
 
 /**
  * Register the admin page
@@ -31,6 +33,87 @@ function register() {
 	);
 
 	add_action( 'load-' . $hook, __NAMESPACE__ . '\\load' );
+
+	if ( can_manage_cimd_settings() ) {
+		add_options_page(
+			__( 'OAuth Applications', 'oauth2' ),
+			__( 'OAuth Applications', 'oauth2' ),
+			'manage_options',
+			CIMD_SETTINGS_SLUG,
+			__NAMESPACE__ . '\\render_cimd_settings'
+		);
+	}
+}
+
+/**
+ * Whether the current user can change the site's CIMD policy.
+ *
+ * @return bool
+ */
+function can_manage_cimd_settings() {
+	$post_type = get_post_type_object( Client::POST_TYPE );
+	return $post_type && current_user_can( 'manage_options' ) && current_user_can( $post_type->cap->publish_posts );
+}
+
+/**
+ * Register CIMD settings for the WordPress settings form.
+ */
+function register_cimd_settings() {
+	if ( ! can_manage_cimd_settings() ) {
+		return;
+	}
+
+	foreach ( [
+		CIMD\ENABLED_OPTION      => true,
+		CIMD\AUTO_APPROVE_OPTION => false,
+	] as $option => $default ) {
+		register_setting(
+			CIMD_SETTINGS_SLUG,
+			$option,
+			[
+				'type'              => 'boolean',
+				'default'           => $default,
+				'sanitize_callback' => 'rest_sanitize_boolean',
+			]
+		);
+	}
+}
+
+/**
+ * Render the CIMD policy settings.
+ */
+function render_cimd_settings() {
+	if ( ! can_manage_cimd_settings() ) {
+		wp_die( esc_html__( 'You are not allowed to change OAuth application settings.', 'oauth2' ), '', [ 'response' => 403 ] );
+	}
+	?>
+	<div class="wrap">
+		<h1><?php esc_html_e( 'OAuth Applications', 'oauth2' ); ?></h1>
+		<?php settings_errors(); ?>
+		<form method="post" action="options.php">
+			<?php settings_fields( CIMD_SETTINGS_SLUG ); ?>
+			<table class="form-table" role="presentation">
+				<tr>
+					<th scope="row"><label for="oauth2-cimd-enabled"><?php esc_html_e( 'Enable CIMD', 'oauth2' ); ?></label></th>
+					<td>
+						<input type="hidden" name="<?php echo esc_attr( CIMD\ENABLED_OPTION ); ?>" value="0" />
+						<input type="checkbox" id="oauth2-cimd-enabled" name="<?php echo esc_attr( CIMD\ENABLED_OPTION ); ?>" value="1" <?php checked( (bool) get_option( CIMD\ENABLED_OPTION, true ) ); ?> />
+						<p class="description"><?php esc_html_e( 'Allow applications to identify themselves with a Client ID Metadata Document. Disabling this prevents metadata applications from connecting.', 'oauth2' ); ?></p>
+					</td>
+				</tr>
+				<tr>
+					<th scope="row"><label for="oauth2-cimd-auto-approve"><?php esc_html_e( 'Auto-approve new applications', 'oauth2' ); ?></label></th>
+					<td>
+						<input type="hidden" name="<?php echo esc_attr( CIMD\AUTO_APPROVE_OPTION ); ?>" value="0" />
+						<input type="checkbox" id="oauth2-cimd-auto-approve" name="<?php echo esc_attr( CIMD\AUTO_APPROVE_OPTION ); ?>" value="1" <?php checked( (bool) get_option( CIMD\AUTO_APPROVE_OPTION, false ) ); ?> />
+						<p class="description"><?php esc_html_e( 'Skip the separate site approval step when an administrator first connects a metadata application. Each user must still consent to their own connection.', 'oauth2' ); ?></p>
+					</td>
+				</tr>
+			</table>
+			<?php submit_button(); ?>
+		</form>
+	</div>
+	<?php
 }
 
 /**
@@ -145,6 +228,9 @@ function render() {
 				<?php
 			endif;
 			?>
+			<?php if ( can_manage_cimd_settings() ) : ?>
+				<a href="<?php echo esc_url( admin_url( 'options-general.php?page=' . CIMD_SETTINGS_SLUG ) ); ?>" class="page-title-action"><?php esc_html_e( 'Settings', 'oauth2' ); ?></a>
+			<?php endif; ?>
 		</h2>
 		<?php
 		if ( ! empty( $_GET['deleted'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended

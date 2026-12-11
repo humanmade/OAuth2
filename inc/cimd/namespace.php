@@ -65,6 +65,9 @@ const IPV6_BLOCKLIST = [
 	'5f00::/16',      // SRv6 SIDs, RFC 9602.
 ];
 
+const ENABLED_OPTION      = 'oauth2_cimd_enabled';
+const AUTO_APPROVE_OPTION = 'oauth2_cimd_auto_approve';
+
 /**
  * Check whether client ID metadata documents are enabled.
  *
@@ -74,9 +77,9 @@ function is_enabled() {
 	/**
 	 * Filters whether client ID metadata documents are supported.
 	 *
-	 * @param bool $enabled Whether CIMD is enabled. Default true.
+	 * @param bool $enabled Whether CIMD is enabled. Defaults to the site setting.
 	 */
-	return (bool) apply_filters( 'oauth2.cimd.enabled', true );
+	return (bool) apply_filters( 'oauth2.cimd.enabled', (bool) get_option( ENABLED_OPTION, true ) );
 }
 
 /**
@@ -825,11 +828,11 @@ function discover_client( $url, $stored = null ) {
 		 * draft, and a published client whose security metadata changes goes back to draft.
 		 * Only a return value of true publishes. Any other value counts as false.
 		 *
-		 * @param bool   $auto_approve Whether to approve automatically. Default false.
+		 * @param bool   $auto_approve Whether to approve automatically. Defaults to the site setting for new applications, false for existing applications.
 		 * @param array  $metadata     Normalised client metadata.
 		 * @param string $url          Client ID URL.
 		 */
-		$auto_approve = apply_filters( 'oauth2.cimd.auto_approve', false, $result, $url );
+		$auto_approve = apply_filters( 'oauth2.cimd.auto_approve', ! $stored && (bool) get_option( AUTO_APPROVE_OPTION, false ), $result, $url );
 
 		return Client::save_cimd( $url, $result, $fetched['expires'], true === $auto_approve ? 'publish' : 'draft' );
 	} finally {
