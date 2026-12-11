@@ -131,9 +131,9 @@ RFC 8414 and RFC 9207 expect an `https` issuer. A site that is served over `http
 
 ## Blocking a client
 
-Do not delete the client record to block a client. The record is created again the next time someone uses the client ID.
+In Users → Applications, open the client and select **Block application**. The record remains visible as Blocked. WordPress won’t fetch its metadata or accept new authorizations, existing codes or tokens while blocked. Unblocking leaves the app unapproved and does not restore old credentials. Deleting an unblocked client only removes the stored copy.
 
-Block the client with the `oauth2.cimd.admit_url` filter instead. Return `false` for the URL or its host. It takes effect at once for authorize, the token endpoint and bearer tokens.
+To apply policy in code, the `oauth2.cimd.admit_url` filter can still reject a client URL or host, including before the site has a record for it.
 
 ## Limits and where they are stored
 

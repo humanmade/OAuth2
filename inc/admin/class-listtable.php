@@ -103,6 +103,10 @@ class ListTable extends WP_List_Table {
 			'delete' => sprintf( '<a href="%s">%s</a>', esc_url( $delete_link ), esc_html__( 'Delete', 'oauth2' ) ),
 		];
 
+		if ( Client::BLOCKED_STATUS === $item->post_status ) {
+			unset( $actions['delete'] );
+		}
+
 		$post_type_object = get_post_type_object( $item->post_type );
 		if ( current_user_can( $post_type_object->cap->publish_posts ) && in_array( $item->post_status, Client::UNAPPROVED_STATUSES, true ) ) {
 			$publish_link           = get_approve_url( $item );
@@ -155,7 +159,9 @@ class ListTable extends WP_List_Table {
 	 * @param \WP_Post $item Post object.
 	 */
 	public function column_approved( $item ) {
-		if ( 'publish' === $item->post_status ) {
+		if ( Client::BLOCKED_STATUS === $item->post_status ) {
+			esc_html_e( 'Blocked', 'oauth2' );
+		} elseif ( 'publish' === $item->post_status ) {
 			esc_html_e( 'Yes', 'oauth2' );
 		} else {
 			esc_html_e( 'No', 'oauth2' );

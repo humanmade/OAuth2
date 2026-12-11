@@ -2475,6 +2475,33 @@ class Test_CIMD_Generation extends CIMD_Clients_Test_Case {
 		$this->assertFalse( $this->authenticates( $token->get_key() ) );
 	}
 
+	public function test_blocking_a_client_stops_discovery_and_credentials() {
+		$client = $this->store();
+		$user   = $this->factory->user->create_and_get();
+		$token  = $client->issue_token( $user );
+		$code   = $client->generate_authorization_code( $user );
+		$this->assertTrue( $this->authenticates( $token->get_key() ) );
+
+		$this->assertTrue( $client->set_cimd_blocked( true ) );
+		$this->assertTrue( Client::get_by_id( static::URL, true )->is_blocked() );
+		$this->assertNull( get_client( static::URL ) );
+		$this->assertFalse( $this->authenticates( $token->get_key() ) );
+		$this->assertFalse( $client->delete() );
+		$this->assertWPError( $client->approve() );
+
+		wp_set_current_user( $user->ID );
+		$this->assertCimdError( 'oauth2.cimd.blocked', 403, get_client( static::URL, [ 'discover' => true ] ) );
+		wp_set_current_user( 0 );
+		$this->assertCimdError( 'oauth2.cimd.blocked', 403, Client::save_cimd( static::URL, $this->metadata(), time() + 300, 'publish' ) );
+
+		$this->assertTrue( $client->set_cimd_blocked( false ) );
+		$this->assertSame( 'draft', get_post_status( $client->get_post_id() ) );
+		$this->assertNull( get_client( static::URL ) );
+		$this->assertTrue( $client->approve() );
+		$this->assertFalse( $this->authenticates( $token->get_key() ) );
+		$this->assertWPError( Client::get_by_id( static::URL )->get_authorization_code( $code->get_code() ) );
+	}
+
 	public function test_a_token_without_a_generation_is_refused() {
 		$client = $this->store();
 		$user   = $this->factory->user->create_and_get();
@@ -3056,14 +3083,25 @@ class Test_CIMD_Admin extends CIMD_Clients_Test_Case {
 		$this->assertStringContainsString( '<code>https://client.example.com/other</code>', $html );
 		$this->assertStringContainsString( 'authorization_code', $html );
 		$this->assertStringContainsString( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $expires ), $html );
-		$this->assertMatchesRegularExpression( '/Status<\/th>\s*<td>\s*OK/', $html );
-		$this->assertStringContainsString( 'oauth2.cimd.admit_url', $html );
+		$this->assertMatchesRegularExpression( '/Metadata status<\/th>\s*<td>\s*OK/', $html );
+		$this->assertStringNotContainsString( 'oauth2.cimd.admit_url', $html );
 		$this->assertStringContainsString( 'This application is not approved yet.', $html );
 		$this->assertStringContainsString( 'action=approve', $html );
-		$this->assertStringNotContainsString( '<input', $html );
+		$this->assertStringContainsString( 'Block application', $html );
+		$this->assertStringNotContainsString( 'name="name"', $html );
 		$this->assertStringNotContainsString( '<textarea', $html );
-		$this->assertStringNotContainsString( '<form', $html );
 		$this->assertStringNotContainsString( 'Regenerate Secret', $html );
+	}
+
+	public function test_the_edit_page_offers_unblock_without_an_approve_action() {
+		$this->sign_in_as_admin();
+		$client = $this->store();
+		$this->assertTrue( $client->set_cimd_blocked( true ) );
+
+		$html = $this->edit_page( $client );
+		$this->assertStringContainsString( 'This application is blocked.', $html );
+		$this->assertStringContainsString( 'Unblock application', $html );
+		$this->assertStringNotContainsString( 'action=approve', $html );
 	}
 
 	public function test_the_edit_page_reports_a_failed_refresh() {

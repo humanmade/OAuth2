@@ -94,6 +94,11 @@ function load() {
 			handle_regenerate();
 			break;
 
+		case 'block':
+		case 'unblock':
+			handle_cimd_block( 'block' === get_page_action() );
+			break;
+
 		case 'approve':
 			handle_approve();
 			break;
@@ -118,6 +123,8 @@ function dispatch() {
 		case 'edit':
 		case 'delete':
 		case 'approve':
+		case 'block':
+		case 'unblock':
 			break;
 
 		default:
@@ -312,6 +319,11 @@ function render_approval_status( $client_post ) {
 		return;
 	}
 
+	if ( Client::BLOCKED_STATUS === $client_post->post_status ) {
+		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'This application is blocked. It cannot connect or use existing credentials.', 'oauth2' ) . '</p></div>';
+		return;
+	}
+
 	if ( 'publish' === $client_post->post_status ) {
 		echo '<div class="notice notice-success inline"><p>' . esc_html__( 'This application is approved.', 'oauth2' ) . '</p></div>';
 		return;
@@ -376,7 +388,7 @@ function render_cimd_details( Client $client ) {
 			<td><?php echo esc_html( $expires ? wp_date( $date_format, $expires ) : __( 'Unknown', 'oauth2' ) ); ?></td>
 		</tr>
 		<tr>
-			<th scope="row"><?php esc_html_e( 'Status', 'oauth2' ); ?></th>
+			<th scope="row"><?php esc_html_e( 'Metadata status', 'oauth2' ); ?></th>
 			<td>
 				<?php
 				if ( $failed_at ) {
@@ -395,8 +407,30 @@ function render_cimd_details( Client $client ) {
 		</tr>
 	</table>
 	<p class="description">
-		<?php esc_html_e( "Details come from the client's metadata document and refresh automatically. To block this client, use the oauth2.cimd.admit_url filter. Deleting it only removes the stored copy.", 'oauth2' ); ?>
+		<?php esc_html_e( 'These details come from the application’s metadata document. WordPress refreshes them when needed.', 'oauth2' ); ?>
 	</p>
+	<?php
+	$id     = $client->get_post_id();
+	$action = $client->is_blocked() ? 'unblock' : 'block';
+	$url    = get_url(
+		[
+			'action' => $action,
+			'id'     => $id,
+		]
+	);
+	if ( current_user_can( 'publish_post', $id ) ) :
+		?>
+		<form method="post" action="<?php echo esc_url( $url ); ?>">
+			<?php wp_nonce_field( 'rest-oauth2-' . $action . ':' . $id ); ?>
+			<?php if ( $client->is_blocked() ) : ?>
+				<?php submit_button( __( 'Unblock application', 'oauth2' ), 'secondary' ); ?>
+				<p class="description"><?php esc_html_e( 'Unblocking requires approval again and does not restore old connections.', 'oauth2' ); ?></p>
+			<?php else : ?>
+				<?php submit_button( __( 'Block application', 'oauth2' ), 'secondary' ); ?>
+				<p class="description"><?php esc_html_e( 'Blocking stops new and existing connections to this application.', 'oauth2' ); ?></p>
+			<?php endif; ?>
+		</form>
+	<?php endif; ?>
 	<?php
 }
 
@@ -448,6 +482,14 @@ function render_edit_page() {
 	}
 	if ( ! empty( $_GET['did_action'] ) ) {
 		switch ( $_GET['did_action'] ) {
+			case 'block':
+				$messages[] = esc_html__( 'Application blocked.', 'oauth2' );
+				break;
+
+			case 'unblock':
+				$messages[] = esc_html__( 'Application unblocked. It needs approval again.', 'oauth2' );
+				break;
+
 			case 'edit':
 				$messages[] = esc_html__( 'Updated application.', 'oauth2' );
 				break;
@@ -746,6 +788,13 @@ function handle_delete() {
 		return;
 	}
 
+	if ( ! $client || get_post_type( $id ) !== Client::POST_TYPE ) {
+		wp_die( esc_html__( 'Invalid client ID.', 'oauth2' ), '', [ 'response' => 400 ] );
+	}
+	if ( $client->is_blocked() ) {
+		wp_die( esc_html__( 'Unblock the application before deleting it.', 'oauth2' ), '', [ 'response' => 400 ] );
+	}
+
 	if ( ! $client->delete() ) {
 		wp_die( esc_html__( 'Invalid client ID' ) );
 
@@ -753,6 +802,42 @@ function handle_delete() {
 	}
 
 	wp_safe_redirect( get_url( 'deleted=1' ) );
+	exit;
+}
+
+/**
+ * Block or unblock a CIMD application from its edit page.
+ *
+ * @param bool $blocked Whether to block the application.
+ */
+function handle_cimd_block( $blocked ) {
+	if ( 'POST' !== sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ?? '' ) ) || empty( $_GET['id'] ) ) {
+		wp_die( esc_html__( 'This action requires a form submission.', 'oauth2' ), '', [ 'response' => 405 ] );
+	}
+	$id     = absint( $_GET['id'] );
+	$action = $blocked ? 'block' : 'unblock';
+	check_admin_referer( 'rest-oauth2-' . $action . ':' . $id );
+
+	if ( ! current_user_can( 'publish_post', $id ) ) {
+		wp_die( esc_html__( 'You are not allowed to change this application’s status.', 'oauth2' ), '', [ 'response' => 403 ] );
+	}
+	$client = Client::get_by_post_id( $id );
+	if ( ! $client || Client::POST_TYPE !== get_post_type( $id ) || ! $client->is_cimd() ) {
+		wp_die( esc_html__( 'Invalid metadata application.', 'oauth2' ), '', [ 'response' => 400 ] );
+	}
+	$result = $client->set_cimd_blocked( $blocked );
+	if ( is_wp_error( $result ) ) {
+		wp_die( $result ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+	}
+	wp_safe_redirect(
+		get_url(
+			[
+				'action'     => 'edit',
+				'id'         => $id,
+				'did_action' => $action,
+			]
+		)
+	);
 	exit;
 }
 
